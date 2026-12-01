@@ -274,8 +274,15 @@ jobs:
         shell: bash
         run: npm run build
 
-      - name: Build and publish Windows installer
+      - name: Build the Windows app
+        run: npx electron-builder --win --publish never
+
+      - name: Publish the .exe files to Releases
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win --publish always
+        run: |
+          VERSION=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")
+          ls -lh release/*.exe
+          gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create "v$VERSION" release/*.exe --repo "$GITHUB_REPOSITORY" --title "VoiceMark $VERSION" --notes "Windows installer and portable app." --target "$GITHUB_SHA"
