@@ -21,6 +21,8 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      npm_config_legacy_peer_deps: 'true'
 
     steps:
       - name: Checkout repository
