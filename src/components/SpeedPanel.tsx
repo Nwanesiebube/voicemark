@@ -11,6 +11,7 @@ interface SpeedPanelProps {
   onApplyNow: () => void;
   remainingCount: number;
   compact?: boolean;
+  singleColumn?: boolean;
 }
 
 const RATE_PRESETS = [0.75, 1.0, 1.25, 1.5, 2.0];
@@ -30,6 +31,7 @@ export const SpeedPanel: React.FC<SpeedPanelProps> = ({
   onApplyNow,
   remainingCount,
   compact = false,
+  singleColumn = false,
 }) => {
   const estSec = estimateRemainingSeconds(remainingCount, settings);
   const isSpeaking = status === 'speaking';
@@ -37,12 +39,12 @@ export const SpeedPanel: React.FC<SpeedPanelProps> = ({
   return (
     <section
       aria-label="Speed and pace controls"
-      className={`rounded-2xl border ${compact ? 'p-3 space-y-3' : 'p-4 sm:p-5 space-y-4'}`}
+      className={`rounded-2xl border ${compact ? 'space-y-2.5 p-2.5 sm:p-3' : 'space-y-3 p-3.5 sm:p-4'}`}
       style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
     >
       {/* Top row: Pace Presets & Estimated Time */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex flex-wrap items-center gap-1">
           {PACE_PRESETS.map((p) => {
             const active = settings.pacePreset === p.id;
             return (
@@ -56,7 +58,7 @@ export const SpeedPanel: React.FC<SpeedPanelProps> = ({
                     gapSeconds: p.gap,
                   })
                 }
-                className={`min-h-[38px] rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
                   active ? 'vm-chip-active' : ''
                 }`}
                 style={
@@ -70,29 +72,27 @@ export const SpeedPanel: React.FC<SpeedPanelProps> = ({
             );
           })}
           {settings.pacePreset === 'custom' && (
-            <span
-              className="vm-chip-active inline-flex min-h-[38px] items-center rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
-            >
+            <span className="vm-chip-active inline-flex min-h-[36px] items-center rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap">
               Custom
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2 text-xs font-medium" style={{ color: 'var(--vm-text-muted)' }}>
+        <div className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--vm-text-muted)' }}>
           <Clock className="h-3.5 w-3.5 shrink-0" />
-          <span className="tabular-nums">Est. remaining: {formatDuration(estSec)}</span>
+          <span className="tabular-nums">Est: {formatDuration(estSec)}</span>
         </div>
       </div>
 
       {/* Sliders */}
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className={`grid gap-3 ${singleColumn ? 'grid-cols-1' : 'sm:grid-cols-2'}`}>
         {/* Voice Speed Slider */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2 text-sm">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
             <label htmlFor="vm-main-rate" className="font-semibold">
               Voice speed
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               {isSpeaking && (
                 <button
                   type="button"
@@ -106,10 +106,10 @@ export const SpeedPanel: React.FC<SpeedPanelProps> = ({
                   title="Repeat current call immediately with new speed"
                 >
                   <RefreshCw className="h-3 w-3" />
-                  Apply now
+                  Apply
                 </button>
               )}
-              <span className="font-mono-num text-sm font-bold" style={{ color: 'var(--vm-primary)' }}>
+              <span className="font-mono-num text-xs font-bold sm:text-sm" style={{ color: 'var(--vm-primary)' }}>
                 {settings.rate.toFixed(2)}×
               </span>
             </div>
@@ -126,7 +126,7 @@ export const SpeedPanel: React.FC<SpeedPanelProps> = ({
             }
             className="vm-slider w-full"
           />
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1">
             {RATE_PRESETS.map((r) => {
               const active = Math.abs(settings.rate - r) < 0.01;
               return (
@@ -134,7 +134,7 @@ export const SpeedPanel: React.FC<SpeedPanelProps> = ({
                   key={r}
                   type="button"
                   onClick={() => onUpdateSettings({ rate: r, pacePreset: 'custom' })}
-                  className={`min-h-[34px] flex-1 rounded-md border px-2 font-mono-num text-xs font-semibold ${
+                  className={`min-h-[34px] flex-1 rounded-md border px-1.5 font-mono-num text-xs font-semibold ${
                     active ? 'vm-chip-active' : ''
                   }`}
                   style={
@@ -151,13 +151,13 @@ export const SpeedPanel: React.FC<SpeedPanelProps> = ({
         </div>
 
         {/* Gap Between Calls Slider + Mid-Marking Profile Switcher */}
-        <div className="flex flex-col justify-between space-y-3">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-sm">
+        <div className="flex flex-col justify-between space-y-2.5">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs sm:text-sm">
               <label htmlFor="vm-main-gap" className="font-semibold">
                 Gap between calls
               </label>
-              <span className="font-mono-num text-sm font-bold" style={{ color: 'var(--vm-primary)' }}>
+              <span className="font-mono-num text-xs font-bold sm:text-sm" style={{ color: 'var(--vm-primary)' }}>
                 {settings.gapSeconds.toFixed(1)} s
               </span>
             </div>
@@ -181,7 +181,7 @@ export const SpeedPanel: React.FC<SpeedPanelProps> = ({
               className="shrink-0 text-xs font-semibold"
               style={{ color: 'var(--vm-text-muted)' }}
             >
-              Voice profile:
+              Voice:
             </label>
             <select
               id="vm-quick-profile"
@@ -190,7 +190,7 @@ export const SpeedPanel: React.FC<SpeedPanelProps> = ({
                 const chosen = settings.profiles.find((p) => p.id === e.target.value);
                 if (chosen) onApplyProfile(chosen);
               }}
-              className="min-h-[38px] w-full rounded-lg border px-2.5 text-xs font-semibold"
+              className="min-h-[38px] w-full min-w-0 rounded-lg border px-2 text-xs font-semibold"
               style={{
                 backgroundColor: 'var(--vm-surface-2)',
                 borderColor: 'var(--vm-border)',

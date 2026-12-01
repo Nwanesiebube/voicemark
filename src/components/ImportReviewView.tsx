@@ -302,7 +302,7 @@ export const ImportReviewView: React.FC<ImportReviewViewProps> = ({
     };
 
     return (
-      <div className="space-y-5">
+      <div className={isModal ? 'space-y-5' : 'mx-auto w-full max-w-[min(60rem,100%)] space-y-5 py-2'}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4" style={{ borderColor: 'var(--vm-border)' }}>
           <div>
             <h2 className="font-display text-xl font-bold tracking-tight">Review Imported Answer Key</h2>
@@ -731,7 +731,7 @@ export const ImportReviewView: React.FC<ImportReviewViewProps> = ({
 
   // IMPORT / EMPTY STATE SCREEN
   return (
-    <div className={isModal ? 'space-y-5' : 'mx-auto max-w-4xl space-y-6 py-4'}>
+    <div className={isModal ? 'space-y-5' : 'mx-auto w-full max-w-[min(60rem,100%)] space-y-5 py-2'}>
       {!isModal && (
         <div className="space-y-2 text-center">
           <h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl" style={{ textWrap: 'balance' }}>

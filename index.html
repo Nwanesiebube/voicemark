@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" id="vm-theme-color" content="#f8fafc" />
     <title>VoiceMark — Objective Marking Caller</title>
     <meta
       name="description"
@@ -25,6 +26,7 @@
       (function () {
         try {
           var raw = localStorage.getItem('voicemark_boot_theme_v1');
+          var themeColorMeta = document.getElementById('vm-theme-color');
           if (raw) {
             var boot = JSON.parse(raw);
             var root = document.documentElement;
@@ -40,12 +42,16 @@
               Object.keys(boot.vars).forEach(function (k) {
                 root.style.setProperty(k, boot.vars[k]);
               });
+              if (themeColorMeta && boot.vars['--vm-bg']) {
+                themeColorMeta.setAttribute('content', boot.vars['--vm-bg']);
+              }
             }
             if (boot.scale) {
-              root.style.fontSize = boot.scale + '%';
+              root.style.setProperty('--vm-ui-scale', String(boot.scale / 100));
             }
           } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
             document.documentElement.classList.add('dark');
+            if (themeColorMeta) themeColorMeta.setAttribute('content', '#0b1120');
           }
         } catch (e) {
           // Ignore storage access errors

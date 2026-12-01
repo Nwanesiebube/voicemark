@@ -23,18 +23,28 @@ import {
   ColourStyle,
   ConnectorWord,
   Density,
+  LayoutMode,
   PacePreset,
   PlaybackMode,
   PronunciationMap,
+  ResolvedLayoutMode,
   ThemeMode,
   VoiceProfile,
 } from '../types';
+import { ViewportInfo } from '../utils/layout';
 import { exportClassToJson, exportClassToMarkdown } from '../utils/parser';
 import { answerToSpokenText, findBestVoice, groupVoices, isSpeechSupported, speakUtterance } from '../utils/speech';
 import { DEFAULT_PRONUNCIATION_MAP } from '../utils/storage';
 import { COLOUR_SCHEMES, getContrastRatio, suggestAccessibleText } from '../utils/themes';
 
-export type SettingsTab = 'voice' | 'speed' | 'style' | 'appearance' | 'display' | 'data';
+export type SettingsTab =
+  | 'voice'
+  | 'speed'
+  | 'style'
+  | 'appearance'
+  | 'display'
+  | 'data'
+  | 'advanced';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -53,6 +63,8 @@ interface SettingsModalProps {
   onClearAllData: () => void;
   wakeLockSupported: boolean;
   wakeLockError: string | null;
+  viewportInfo: ViewportInfo;
+  resolvedLayout: ResolvedLayoutMode;
 }
 
 const PACE_MAP: Record<Exclude<PacePreset, 'custom'>, { rate: number; gap: number; label: string }> = {
@@ -91,6 +103,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClearAllData,
   wakeLockSupported,
   wakeLockError,
+  viewportInfo,
+  resolvedLayout,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [newProfileName, setNewProfileName] = useState('');
@@ -234,6 +248,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { id: 'appearance', label: 'Appearance' },
     { id: 'display', label: 'Display & Behaviour' },
     { id: 'data', label: 'Data' },
+    { id: 'advanced', label: 'Advanced' },
   ];
 
   return (
@@ -247,7 +262,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }}
     >
       <div
-        className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border shadow-xl"
+        className="flex max-h-[92dvh] w-full max-w-[min(60rem,96vw)] flex-col overflow-hidden rounded-2xl border shadow-xl"
         style={{ backgroundColor: 'var(--vm-bg)', borderColor: 'var(--vm-border)', color: 'var(--vm-text)' }}
       >
         {/* Header */}
@@ -1218,6 +1233,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Reduce animations
                 </label>
               </section>
+
+              {/* Layout Mode */}
+              <section
+                className="space-y-2.5 rounded-xl border p-4"
+                style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
+              >
+                <div>
+                  <h3 className="font-display text-base font-bold">Layout</h3>
+                  <p className="text-xs" style={{ color: 'var(--vm-text-muted)' }}>
+                    Auto adapts to your screen size and aspect ratio; choose another option to force a layout.
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {(
+                    [
+                      { id: 'auto', label: 'Auto' },
+                      { id: 'phone', label: 'Phone' },
+                      { id: 'laptop', label: 'Laptop' },
+                      { id: 'ultrawide', label: 'Ultrawide' },
+                    ] as { id: LayoutMode; label: string }[]
+                  ).map((lm) => (
+                    <button
+                      key={lm.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ layoutMode: lm.id })}
+                      className={`min-h-[44px] rounded-lg border px-3 py-2 text-sm font-semibold ${
+                        settings.layoutMode === lm.id ? 'vm-chip-active' : ''
+                      }`}
+                      style={
+                        settings.layoutMode === lm.id
+                          ? undefined
+                          : { borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }
+                      }
+                    >
+                      {lm.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
             </div>
           )}
 
@@ -1303,6 +1357,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="checkbox"
                     checked={settings.showAnswerGrid}
                     onChange={(e) => onUpdateSettings({ showAnswerGrid: e.target.checked })}
+                    className="h-5 w-5 accent-[var(--vm-primary)]"
+                  />
+                </label>
+
+                <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 border-t pt-3" style={{ borderColor: 'var(--vm-border)' }}>
+                  <div>
+                    <div className="text-sm font-semibold">Fit all questions on one screen</div>
+                    <div className="text-xs" style={{ color: 'var(--vm-text-muted)' }}>
+                      Automatically sizes tiles so up to 50 questions fill the grid with no scrolling.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.fitAllQuestions}
+                    onChange={(e) => onUpdateSettings({ fitAllQuestions: e.target.checked })}
                     className="h-5 w-5 accent-[var(--vm-primary)]"
                   />
                 </label>
@@ -1573,6 +1642,61 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </div>
                 {dataMessage && <p className="text-xs font-medium">{dataMessage}</p>}
+              </section>
+            </div>
+          )}
+
+          {/* TAB 7: ADVANCED */}
+          {activeTab === 'advanced' && (
+            <div className="space-y-5">
+              <section
+                className="space-y-3 rounded-xl border p-4"
+                style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
+              >
+                <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold">Layout check overlay</div>
+                    <div className="text-xs" style={{ color: 'var(--vm-text-muted)' }}>
+                      Show viewport dimensions, aspect ratio, device pixel ratio, and active layout mode. (Also enabled by adding ?debug=1 to the URL.)
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.layoutDebugOverlay}
+                    onChange={(e) => onUpdateSettings({ layoutDebugOverlay: e.target.checked })}
+                    className="h-5 w-5 accent-[var(--vm-primary)]"
+                  />
+                </label>
+              </section>
+
+              <section
+                className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2"
+                style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
+              >
+                <div>
+                  <div className="text-xs font-semibold" style={{ color: 'var(--vm-text-muted)' }}>
+                    Viewport resolution
+                  </div>
+                  <div className="font-mono-num text-base font-bold">
+                    {viewportInfo.width} × {viewportInfo.height}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs font-semibold" style={{ color: 'var(--vm-text-muted)' }}>
+                    Aspect ratio &amp; scaling
+                  </div>
+                  <div className="font-mono-num text-base font-bold">
+                    {viewportInfo.aspectRatio.toFixed(2)} · DPR {viewportInfo.dpr.toFixed(2)}×
+                  </div>
+                </div>
+                <div className="sm:col-span-2">
+                  <div className="text-xs font-semibold" style={{ color: 'var(--vm-text-muted)' }}>
+                    Active layout mode
+                  </div>
+                  <div className="font-mono-num text-base font-bold">
+                    {resolvedLayout} ({settings.layoutMode === 'auto' ? 'Auto' : `Forced: ${settings.layoutMode}`})
+                  </div>
+                </div>
               </section>
             </div>
           )}

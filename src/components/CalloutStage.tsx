@@ -16,6 +16,7 @@ interface CalloutStageProps {
   wakeLockSupported: boolean;
   wakeLockActive: boolean;
   compact?: boolean;
+  immersive?: boolean;
 }
 
 export function getLetterColourVar(letter: string): string {
@@ -50,6 +51,7 @@ export const CalloutStage: React.FC<CalloutStageProps> = ({
   wakeLockSupported,
   wakeLockActive,
   compact = false,
+  immersive = false,
 }) => {
   const showAnswer =
     settings.answerVisibility === 'show' ||
@@ -74,31 +76,39 @@ export const CalloutStage: React.FC<CalloutStageProps> = ({
     { id: 'after-spoken', label: 'After spoken' },
   ];
 
+  const isMultiOption = currentQuestion && currentQuestion.answer.length > 1;
+  const isAnyOption = currentQuestion && currentQuestion.answer[0] === 'ANY';
+
   return (
     <section
       aria-label="Current call-out stage"
-      className={`vm-stage-card rounded-2xl ${compact ? 'p-4' : 'p-5 sm:p-6'}`}
+      className={`vm-stage-card flex h-full min-h-0 flex-col rounded-2xl ${
+        compact ? 'p-2.5 sm:p-3' : 'p-3.5 sm:p-5'
+      }`}
     >
       {/* Top status & progress metadata */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-sm font-semibold">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-xs font-semibold sm:text-sm">
           <span style={{ color: 'var(--vm-primary)' }}>{statusLabel}</span>
           {!speechSupported && (
             <span className="inline-flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
               <VolumeX className="h-3.5 w-3.5" />
-              Visual mode (speech unsupported)
+              Visual mode
             </span>
           )}
         </div>
 
-        <div className="font-mono-num text-sm font-bold tabular-nums" style={{ color: 'var(--vm-text-muted)' }}>
+        <div
+          className="font-mono-num text-xs font-bold tabular-nums sm:text-sm"
+          style={{ color: 'var(--vm-text-muted)' }}
+        >
           {totalInPlayList > 0 ? `${currentIndex + 1} / ${totalInPlayList}` : '0 / 0'}
         </div>
       </div>
 
       {/* Progress Bar */}
       <div
-        className="mt-2.5 h-2 w-full overflow-hidden rounded-full"
+        className="mt-2 h-1.5 w-full shrink-0 overflow-hidden rounded-full sm:h-2"
         style={{ backgroundColor: 'var(--vm-surface-2)' }}
         role="progressbar"
         aria-valuenow={progressPct}
@@ -111,52 +121,66 @@ export const CalloutStage: React.FC<CalloutStageProps> = ({
         />
       </div>
 
-      {/* Hero Number & Option Display */}
-      <div className={`flex flex-col items-center justify-center text-center ${compact ? 'py-4' : 'py-6 sm:py-8'}`}>
+      {/* Hero Number & Option Display (container-query + vmin fluid sizing) */}
+      <div className="vm-stage-hero flex min-h-[7.5rem] flex-1 flex-col items-center justify-center overflow-hidden text-center">
         {status === 'countdown' ? (
-          <div className="space-y-2">
-            <div className="text-sm font-semibold" style={{ color: 'var(--vm-text-muted)' }}>
+          <div className="flex flex-col items-center justify-center gap-2">
+            <div
+              className="font-semibold"
+              style={{
+                fontSize: 'clamp(0.9rem, min(3vmin, 7cqh), 2rem)',
+                color: 'var(--vm-text-muted)',
+              }}
+            >
               Get ready to mark
             </div>
             <div
               className="font-display font-extrabold leading-none tabular-nums"
-              style={{ fontSize: 'clamp(4rem, 12vw, 7rem)', color: 'var(--vm-primary)' }}
+              style={{
+                fontSize: 'clamp(3rem, min(22vmin, 55cqh, 35cqw), 14rem)',
+                color: 'var(--vm-primary)',
+              }}
             >
               {countdownValue}
             </div>
           </div>
         ) : currentQuestion ? (
-          <>
+          <div className="flex h-full w-full flex-col items-center justify-center gap-[clamp(0.25rem,2cqh,1.25rem)]">
             <div
-              className="font-display font-bold tracking-tight"
+              className="font-display font-bold leading-tight tracking-tight"
               style={{
-                fontSize: 'clamp(1.25rem, 2.8vw, 1.85rem)',
+                fontSize: 'clamp(1.1rem, min(4.2vmin, 13cqh, 11cqw), 3.4rem)',
                 color: 'var(--vm-text-muted)',
               }}
             >
-              Question <span className="font-mono-num" style={{ color: 'var(--vm-text)' }}>{currentQuestion.number}</span>
+              Question{' '}
+              <span className="font-mono-num" style={{ color: 'var(--vm-text)' }}>
+                {currentQuestion.number}
+              </span>
             </div>
 
-            <div className="mt-3 flex min-h-[5rem] flex-wrap items-center justify-center gap-3 sm:min-h-[6.5rem]">
+            <div className="flex max-w-full flex-wrap items-center justify-center gap-x-[clamp(0.4rem,2.5cqw,1.5rem)] gap-y-1">
               {!showAnswer ? (
                 <div
-                  className="inline-flex items-center gap-2 rounded-xl border px-5 py-3 text-base font-semibold"
+                  className="inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold sm:text-base"
                   style={{
                     backgroundColor: 'var(--vm-surface-2)',
                     borderColor: 'var(--vm-border)',
                     color: 'var(--vm-text-muted)',
                   }}
                 >
-                  <EyeOff className="h-5 w-5" />
-                  {settings.answerVisibility === 'after-spoken'
-                    ? 'Reveals after spoken'
-                    : 'Hidden (voice only)'}
+                  <EyeOff className="h-5 w-5 shrink-0" />
+                  <span>
+                    {settings.answerVisibility === 'after-spoken'
+                      ? 'Reveals after spoken'
+                      : 'Hidden (voice only)'}
+                  </span>
                 </div>
-              ) : currentQuestion.answer[0] === 'ANY' ? (
+              ) : isAnyOption ? (
                 <div
-                  className="font-display font-extrabold tracking-tight"
+                  className="font-display font-extrabold leading-none tracking-tight"
                   style={{
-                    fontSize: 'clamp(2.5rem, 7vw, 4.75rem)',
+                    fontSize: 'clamp(1.75rem, min(11vmin, 34cqh, 18cqw), 8.5rem)',
                     color: settings.letterColourCoding ? 'var(--vm-letter-any)' : 'var(--vm-primary)',
                   }}
                 >
@@ -167,8 +191,11 @@ export const CalloutStage: React.FC<CalloutStageProps> = ({
                   <React.Fragment key={`${letter}-${idx}`}>
                     {idx > 0 && (
                       <span
-                        className="font-display text-2xl font-semibold sm:text-3xl"
-                        style={{ color: 'var(--vm-text-muted)' }}
+                        className="font-display font-semibold"
+                        style={{
+                          fontSize: 'clamp(1.15rem, min(5vmin, 16cqh, 8cqw), 3.75rem)',
+                          color: 'var(--vm-text-muted)',
+                        }}
                       >
                         {settings.connectorWord === 'either' ? 'or' : settings.connectorWord}
                       </span>
@@ -176,7 +203,9 @@ export const CalloutStage: React.FC<CalloutStageProps> = ({
                     <span
                       className="font-display font-extrabold leading-none tracking-tight"
                       style={{
-                        fontSize: 'clamp(4rem, 14vw, 7.5rem)',
+                        fontSize: isMultiOption
+                          ? 'clamp(2.4rem, min(14vmin, 42cqh, 24cqw), 10.5rem)'
+                          : 'clamp(3.25rem, min(22vmin, 56cqh, 38cqw), 15rem)',
                         color: settings.letterColourCoding
                           ? getLetterColourVar(letter)
                           : 'var(--vm-primary)',
@@ -188,15 +217,15 @@ export const CalloutStage: React.FC<CalloutStageProps> = ({
                 ))
               )}
             </div>
-          </>
+          </div>
         ) : (
-          <p className="py-6 text-base" style={{ color: 'var(--vm-text-muted)' }}>
+          <p className="text-sm" style={{ color: 'var(--vm-text-muted)' }}>
             No questions in this selection.
           </p>
         )}
       </div>
 
-      {/* Screen-reader polite status (active only when speech synthesis is not speaking to prevent double-speaking) */}
+      {/* Screen-reader polite status (active only when speech synthesis is not speaking) */}
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {!speechSupported && currentQuestion
           ? `Question ${currentQuestion.number}, ${formatAnswerDisplay(currentQuestion.answer, settings.connectorWord)}`
@@ -205,71 +234,73 @@ export const CalloutStage: React.FC<CalloutStageProps> = ({
             : ''}
       </div>
 
-      {/* Quick Display & Wake Lock Toolbar */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-2 border-t pt-3"
-        style={{ borderColor: 'var(--vm-border)' }}
-      >
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Answer visibility">
-          <Eye className="mr-1 h-4 w-4 shrink-0" style={{ color: 'var(--vm-text-muted)' }} />
-          {visibilityOptions.map((opt) => {
-            const active = settings.answerVisibility === opt.id;
-            return (
+      {/* Quick Display & Wake Lock Toolbar (hidden in Immersive view for clean focus) */}
+      {!immersive && (
+        <div
+          className="mt-2 flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t pt-2.5"
+          style={{ borderColor: 'var(--vm-border)' }}
+        >
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Answer visibility">
+            <Eye className="mr-0.5 h-3.5 w-3.5 shrink-0" style={{ color: 'var(--vm-text-muted)' }} />
+            {visibilityOptions.map((opt) => {
+              const active = settings.answerVisibility === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onUpdateSettings({ answerVisibility: opt.id })}
+                  className={`min-h-[38px] rounded-lg border px-2 py-1 text-xs font-semibold whitespace-nowrap ${
+                    active ? 'vm-chip-active' : ''
+                  }`}
+                  style={
+                    active
+                      ? undefined
+                      : { borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }
+                  }
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            {wakeLockSupported && (
               <button
-                key={opt.id}
                 type="button"
-                onClick={() => onUpdateSettings({ answerVisibility: opt.id })}
-                className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap ${
-                  active ? 'vm-chip-active' : ''
+                onClick={() => onUpdateSettings({ keepScreenAwake: !settings.keepScreenAwake })}
+                className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg border px-2 py-1 text-xs font-semibold whitespace-nowrap ${
+                  wakeLockActive ? 'vm-chip-active' : ''
                 }`}
                 style={
-                  active
+                  wakeLockActive
                     ? undefined
                     : { borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }
                 }
+                title="Keep screen awake while marking"
               >
-                {opt.label}
+                {wakeLockActive ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                <span>Awake</span>
               </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {wakeLockSupported && (
+            )}
             <button
               type="button"
-              onClick={() => onUpdateSettings({ keepScreenAwake: !settings.keepScreenAwake })}
-              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap ${
-                wakeLockActive ? 'vm-chip-active' : ''
+              onClick={() => onUpdateSettings({ showAnswerGrid: !settings.showAnswerGrid })}
+              className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg border px-2 py-1 text-xs font-semibold whitespace-nowrap ${
+                settings.showAnswerGrid ? 'vm-chip-active' : ''
               }`}
               style={
-                wakeLockActive
+                settings.showAnswerGrid
                   ? undefined
                   : { borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }
               }
-              title="Keep screen awake while marking"
             >
-              {wakeLockActive ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-              Awake
+              <Grid3X3 className="h-3.5 w-3.5" />
+              <span>Grid</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onUpdateSettings({ showAnswerGrid: !settings.showAnswerGrid })}
-            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap ${
-              settings.showAnswerGrid ? 'vm-chip-active' : ''
-            }`}
-            style={
-              settings.showAnswerGrid
-                ? undefined
-                : { borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }
-            }
-          >
-            <Grid3X3 className="h-3.5 w-3.5" />
-            Grid
-          </button>
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 };

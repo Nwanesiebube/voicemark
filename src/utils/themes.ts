@@ -455,7 +455,12 @@ export function applyThemeToDocument(settings: AppSettings): void {
   for (const [k, v] of Object.entries(vars)) {
     root.style.setProperty(k, v);
   }
-  root.style.fontSize = `${settings.uiScale}%`;
+  root.style.setProperty('--vm-ui-scale', String(settings.uiScale / 100));
+
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta && vars['--vm-bg']) {
+    themeMeta.setAttribute('content', vars['--vm-bg']);
+  }
 
   try {
     localStorage.setItem(

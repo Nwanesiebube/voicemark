@@ -34,6 +34,14 @@ export type ThemeMode = 'light' | 'dark' | 'system' | 'high-contrast';
 export type ColourStyle = 'solid' | 'soft-tint' | 'gradient' | 'minimal-outline';
 export type Density = 'comfortable' | 'compact';
 export type ConnectorWord = 'or' | 'and' | 'either';
+export type LayoutMode = 'auto' | 'phone' | 'laptop' | 'ultrawide';
+export type ResolvedLayoutMode =
+  | 'narrow'
+  | 'phone-portrait'
+  | 'phone-landscape'
+  | 'tablet'
+  | 'laptop'
+  | 'ultrawide';
 
 export interface PronunciationMap {
   A: string;
@@ -129,14 +137,19 @@ export interface AppSettings {
   uiScale: number; // 80 - 160
   density: Density;
   reduceAnimations: boolean;
+  layoutMode: LayoutMode;
 
   // Display & Behaviour
   answerVisibility: AnswerVisibility;
   showAnswerGrid: boolean;
+  fitAllQuestions: boolean;
   keepScreenAwake: boolean;
   playbackMode: PlaybackMode;
   markingTallyEnabled: boolean;
   headsetControlsEnabled: boolean;
+
+  // Advanced
+  layoutDebugOverlay: boolean;
 }
 
 export interface DuplicateGroup {

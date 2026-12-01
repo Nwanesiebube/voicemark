@@ -15,6 +15,8 @@ const SHORTCUTS = [
   { key: '↑ / ↓', action: 'Increase / decrease voice speed' },
   { key: 'G', action: 'Jump to question number' },
   { key: 'T', action: 'Toggle Light / Dark theme' },
+  { key: 'F', action: 'Toggle full screen' },
+  { key: 'I', action: 'Toggle immersive view' },
   { key: '?', action: 'Open / close this Help & Shortcuts guide' },
 ];
 
@@ -32,7 +34,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose }) => {
       }}
     >
       <div
-        className="flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border shadow-xl"
+        className="flex max-h-[90dvh] w-full max-w-[min(60rem,96vw)] flex-col overflow-hidden rounded-2xl border shadow-xl"
         style={{ backgroundColor: 'var(--vm-bg)', borderColor: 'var(--vm-border)', color: 'var(--vm-text)' }}
       >
         <div

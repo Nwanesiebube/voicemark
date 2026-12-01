@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   HelpCircle,
+  Maximize,
+  Minimize,
+  Monitor,
   Moon,
   Pause,
   Play,
@@ -8,6 +11,7 @@ import {
   Settings,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Square,
   Sun,
   Upload,
@@ -30,6 +34,7 @@ import {
   TallyValue,
   VoiceProfile,
 } from './types';
+import { resolveLayoutMode, useViewportInfo } from './utils/layout';
 import {
   buildQuestionUtteranceText,
   cancelSpeechQueue,
@@ -54,6 +59,20 @@ export default function App() {
   const [activeClassId, setActiveClassId] = useState<string>(() => loadActiveClassId());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
 
+  // Fluid viewport & layout mode tracking (resizes, orientation, DPR changes)
+  const viewportInfo = useViewportInfo();
+  const resolvedLayout = useMemo(
+    () => resolveLayoutMode(viewportInfo, settings.layoutMode),
+    [viewportInfo, settings.layoutMode],
+  );
+
+  // URL ?debug=1 check
+  const [urlDebugEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('debug') === '1';
+  });
+  const [debugDismissed, setDebugDismissed] = useState(false);
+
   // Voices state
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [voicesLoaded, setVoicesLoaded] = useState(false);
@@ -76,6 +95,16 @@ export default function App() {
   // Marking tally (per session)
   const [tally, setTally] = useState<TallyMap>({});
 
+  // Immersive & Fullscreen state
+  const [immersiveView, setImmersiveView] = useState(false);
+  const [immersiveControlsVisible, setImmersiveControlsVisible] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenNotice, setFullscreenNotice] = useState<string | null>(null);
+  const immersiveTimerRef = useRef<number | null>(null);
+
+  // Phone portrait speed drawer toggle so bottom thumb bar remains compact
+  const [mobileSpeedExpanded, setMobileSpeedExpanded] = useState(false);
+
   // Modals
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -87,9 +116,6 @@ export default function App() {
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [wakeLockError, setWakeLockError] = useState<string | null>(null);
   const wakeLockSentinelRef = useRef<WakeLockSentinel | null>(null);
-
-  // Landscape short viewport check for compact layout
-  const [isShortLandscape, setIsShortLandscape] = useState(false);
 
   // Refs for queue-safe speech engine
   const settingsRef = useRef(settings);
@@ -118,7 +144,6 @@ export default function App() {
     return found ?? visibleClasses[0] ?? null;
   }, [visibleClasses, activeClassId]);
 
-  // Unique class names for top chips; if a className has multiple subjects, show subject selector
   const uniqueClassGroups = useMemo(() => {
     const map = new Map<string, ClassKey[]>();
     for (const c of visibleClasses) {
@@ -129,7 +154,6 @@ export default function App() {
     return Array.from(map.entries()).map(([className, entries]) => ({
       className,
       entries,
-      totalQuestions: entries.reduce((acc, item) => Math.max(acc, item.questions.length), 0),
     }));
   }, [visibleClasses]);
 
@@ -138,7 +162,6 @@ export default function App() {
     return visibleClasses.filter((c) => c.className === activeClass.className);
   }, [visibleClasses, activeClass]);
 
-  // Build ordered play list based on range settings
   const sortedQuestions = useMemo(() => {
     if (!activeClass) return [];
     return [...activeClass.questions].sort((a, b) => a.number - b.number);
@@ -168,7 +191,7 @@ export default function App() {
     saveSettings(settings);
   }, [settings]);
 
-  // Listen to system theme change when themeMode === 'system'
+  // Listen to system theme change
   useEffect(() => {
     if (settings.themeMode !== 'system') return;
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -189,21 +212,75 @@ export default function App() {
     }
   }, [activeClass]);
 
-  // Short landscape detector
+  // Fullscreen event listener
   useEffect(() => {
-    const check = () => {
-      setIsShortLandscape(window.innerHeight <= 520 && window.innerWidth > window.innerHeight);
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
     };
-    check();
-    window.addEventListener('resize', check);
-    window.addEventListener('orientationchange', check);
-    return () => {
-      window.removeEventListener('resize', check);
-      window.removeEventListener('orientationchange', check);
-    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Load speech voices with retry for late-loading browsers
+  const toggleFullscreen = useCallback(async () => {
+    setFullscreenNotice(null);
+    if (typeof document === 'undefined' || !document.fullscreenEnabled) {
+      setFullscreenNotice('Full screen is not supported in this browser or window.');
+      window.setTimeout(() => setFullscreenNotice(null), 4000);
+      return;
+    }
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      setFullscreenNotice('Full screen could not be entered (blocked by browser or embed).');
+      window.setTimeout(() => setFullscreenNotice(null), 4000);
+    }
+  }, []);
+
+  // Immersive controls fade-out after 3s of no movement; wake on mousemove, tap, or any key
+  const wakeImmersiveControls = useCallback(() => {
+    setImmersiveControlsVisible(true);
+    if (immersiveTimerRef.current !== null) {
+      window.clearTimeout(immersiveTimerRef.current);
+    }
+    immersiveTimerRef.current = window.setTimeout(() => {
+      setImmersiveControlsVisible(false);
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    if (!immersiveView) {
+      if (immersiveTimerRef.current !== null) {
+        window.clearTimeout(immersiveTimerRef.current);
+        immersiveTimerRef.current = null;
+      }
+      setImmersiveControlsVisible(true);
+      return;
+    }
+
+    wakeImmersiveControls();
+    const onActivity = () => wakeImmersiveControls();
+    window.addEventListener('mousemove', onActivity, { passive: true });
+    window.addEventListener('pointerdown', onActivity, { passive: true });
+    window.addEventListener('touchstart', onActivity, { passive: true });
+    window.addEventListener('keydown', onActivity, { passive: true });
+
+    return () => {
+      if (immersiveTimerRef.current !== null) {
+        window.clearTimeout(immersiveTimerRef.current);
+        immersiveTimerRef.current = null;
+      }
+      window.removeEventListener('mousemove', onActivity);
+      window.removeEventListener('pointerdown', onActivity);
+      window.removeEventListener('touchstart', onActivity);
+      window.removeEventListener('keydown', onActivity);
+    };
+  }, [immersiveView, wakeImmersiveControls]);
+
+  // Load speech voices
   useEffect(() => {
     if (!speechSupported) {
       setVoicesLoaded(true);
@@ -236,7 +313,7 @@ export default function App() {
     };
   }, [speechSupported]);
 
-  // Auto-initialise range bounds & check resume prompt when activeClass changes
+  // Initialise range bounds & check resume prompt when activeClass changes
   const prevActiveIdRef = useRef<string>('');
   useEffect(() => {
     if (!activeClass) return;
@@ -256,7 +333,11 @@ export default function App() {
         setRangeFrom(nums[0]);
         setRangeTo(nums[nums.length - 1]);
         setSingleNumber(nums[0]);
-        if (activeClass.lastPosition && activeClass.lastPosition > nums[0] && nums.includes(activeClass.lastPosition)) {
+        if (
+          activeClass.lastPosition &&
+          activeClass.lastPosition > nums[0] &&
+          nums.includes(activeClass.lastPosition)
+        ) {
           setResumePromptPos(activeClass.lastPosition);
         } else {
           setResumePromptPos(null);
@@ -267,21 +348,19 @@ export default function App() {
     }
   }, [activeClass, clearPlaybackTimers]);
 
-  // Keep currentIndex within bounds if playList shrinks
   useEffect(() => {
     if (playList.length > 0 && currentIndex >= playList.length) {
       setCurrentIndex(0);
     }
   }, [playList.length, currentIndex]);
 
-  // Save lastPosition whenever currentQuestion changes during playback/navigation
   const recordPosition = useCallback((classId: string, qNumber: number) => {
     setClasses((prev) =>
       prev.map((c) => (c.id === classId ? { ...c, lastPosition: qNumber } : c)),
     );
   }, []);
 
-  // Core queue-safe speech loop
+  // Core queue-safe speech loop (unchanged)
   const runQuestionAt = useCallback(
     async (index: number, autoContinue: boolean) => {
       const list = playListRef.current;
@@ -304,7 +383,6 @@ export default function App() {
       const curSettings = settingsRef.current;
       const textToSpeak = buildQuestionUtteranceText(question, curSettings);
 
-      // Determine voice (including optional rotation)
       const activeProfile = curSettings.profiles.find((p) => p.id === curSettings.activeProfileId);
       const primaryVoice = findBestVoice(
         voices,
@@ -333,7 +411,6 @@ export default function App() {
         const latestSettings = settingsRef.current;
 
         if (!speechSupported) {
-          // Visual fallback pacing when Web Speech API is absent
           await new Promise<void>((res) => {
             gapTimerRef.current = window.setTimeout(res, Math.round(1200 / latestSettings.rate));
           });
@@ -501,8 +578,7 @@ export default function App() {
 
   const handleRepeat = useCallback(() => {
     if (playListRef.current.length === 0) return;
-    const shouldContinue =
-      status === 'speaking' || status === 'waiting-gap';
+    const shouldContinue = status === 'speaking' || status === 'waiting-gap';
     void runQuestionAt(currentIndex, shouldContinue);
   }, [currentIndex, runQuestionAt, status]);
 
@@ -520,7 +596,6 @@ export default function App() {
     (qNum: number, speakImmediately: boolean) => {
       const idx = playListRef.current.findIndex((q) => q.number === qNum);
       if (idx === -1) {
-        // If outside current range, switch back to whole class if present in activeClass
         const fullIdx = sortedQuestions.findIndex((q) => q.number === qNum);
         if (fullIdx !== -1) {
           setRangeMode('all');
@@ -554,7 +629,7 @@ export default function App() {
     };
   }, [clearPlaybackTimers]);
 
-  // Screen Wake Lock management
+  // Screen Wake Lock
   useEffect(() => {
     if (!wakeLockSupported) return;
     let cancelled = false;
@@ -610,7 +685,7 @@ export default function App() {
     };
   }, [settings.keepScreenAwake, wakeLockSupported]);
 
-  // Media Session API for Bluetooth headset & lock screen controls
+  // Media Session API
   useEffect(() => {
     if (
       !settings.headsetControlsEnabled ||
@@ -643,7 +718,7 @@ export default function App() {
       ms.setActionHandler('previoustrack', () => handlePrevious());
       ms.setActionHandler('stop', () => handleStopRestart());
     } catch {
-      // Some browsers throw on unsupported action handlers
+      // Ignore unsupported handlers
     }
 
     return () => {
@@ -709,6 +784,7 @@ export default function App() {
         if (helpOpen) setHelpOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
         else if (importOpen) setImportOpen(false);
+        else if (immersiveView) setImmersiveView(false);
         return;
       }
 
@@ -753,6 +829,12 @@ export default function App() {
       } else if (e.key === 't' || e.key === 'T') {
         e.preventDefault();
         toggleQuickTheme();
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        void toggleFullscreen();
+      } else if (e.key === 'i' || e.key === 'I') {
+        e.preventDefault();
+        setImmersiveView((v) => !v);
       }
     };
 
@@ -765,13 +847,14 @@ export default function App() {
     handleRepeat,
     handleStopRestart,
     helpOpen,
+    immersiveView,
     importOpen,
     settingsOpen,
+    toggleFullscreen,
     toggleQuickTheme,
     updateSettings,
   ]);
 
-  // Save imported drafts
   const handleSaveDrafts = (
     items: { draft: ParsedClassDraft; conflictAction: ConflictResolution }[],
   ) => {
@@ -836,6 +919,11 @@ export default function App() {
   const isPlaying = status === 'speaking' || status === 'waiting-gap' || status === 'countdown';
   const isDarkNow = resolveEffectiveDark(settings.themeMode);
   const remainingCount = Math.max(0, playList.length - currentIndex);
+  const isThreeZone = resolvedLayout === 'laptop' || resolvedLayout === 'ultrawide';
+  const isCompactMode =
+    resolvedLayout === 'narrow' ||
+    resolvedLayout === 'phone-landscape' ||
+    settings.density === 'compact';
 
   const openSettings = (tab: SettingsTab = 'voice') => {
     setSettingsInitialTab(tab);
@@ -851,299 +939,530 @@ export default function App() {
     });
   };
 
-  return (
-    <div
-      className="flex min-h-[100dvh] flex-col"
-      style={{ backgroundColor: 'var(--vm-bg)', color: 'var(--vm-text)' }}
-    >
-      {/* Top Bar */}
-      <header
-        className="sticky top-0 z-30 border-b pt-safe"
+  // Reusable Class Chips Strip
+  const renderClassChips = (verticalWrap = false) =>
+    uniqueClassGroups.length > 0 && (
+      <div
+        className={
+          verticalWrap
+            ? 'flex flex-wrap gap-1.5'
+            : 'flex min-w-0 items-center gap-1.5 overflow-x-auto py-0.5'
+        }
+      >
+        {uniqueClassGroups.map((grp) => {
+          const isSelected = activeClass?.className === grp.className;
+          const firstEntry = grp.entries[0];
+          return (
+            <button
+              key={grp.className}
+              type="button"
+              onClick={() => setActiveClassId(firstEntry.id)}
+              className={`min-h-[40px] shrink-0 rounded-xl border px-3 py-1.5 text-xs font-bold whitespace-nowrap transition-colors sm:text-sm ${
+                isSelected ? 'vm-chip-active' : ''
+              }`}
+              style={
+                isSelected
+                  ? undefined
+                  : { borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }
+              }
+            >
+              {grp.className}
+              <span className="ml-1 font-mono-num text-xs font-semibold opacity-80">
+                ({firstEntry.questions.length})
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    );
+
+  // Reusable Mode / Range / Subject / Resume Bar
+  const renderClassControls = (stacked = false) =>
+    activeClass && (
+      <section
+        aria-label="Class and playback options"
+        className={`rounded-2xl border ${
+          isCompactMode ? 'p-2.5 space-y-2' : 'p-3 space-y-2.5'
+        }`}
         style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
       >
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:px-6">
-          {/* Brand */}
-          <div className="flex items-center gap-3">
-            <span className="font-display text-xl font-extrabold tracking-tight whitespace-nowrap" style={{ color: 'var(--vm-primary)' }}>
-              VoiceMark
-            </span>
+        {/* Class title + Subject + Resume */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-1.5">
+              <h1 className="font-display text-base font-extrabold sm:text-lg">
+                {activeClass.className}
+              </h1>
+              {activeClass.subject && (
+                <span className="truncate text-xs font-medium sm:text-sm" style={{ color: 'var(--vm-text-muted)' }}>
+                  · {activeClass.subject}
+                </span>
+              )}
+            </div>
           </div>
 
-          {/* Class Chips (scroll cleanly if many, never cause page overflow) */}
-          {uniqueClassGroups.length > 0 && (
-            <nav
-              aria-label="Class selection"
-              className="order-3 flex w-full items-center gap-1.5 overflow-x-auto pb-1 lg:order-2 lg:w-auto lg:flex-1 lg:justify-center lg:pb-0"
+          {activeClassSiblings.length > 1 && (
+            <select
+              aria-label="Select subject"
+              value={activeClass.id}
+              onChange={(e) => setActiveClassId(e.target.value)}
+              className="min-h-[38px] rounded-lg border px-2 text-xs font-semibold"
+              style={{
+                backgroundColor: 'var(--vm-surface-2)',
+                borderColor: 'var(--vm-border)',
+                color: 'var(--vm-text)',
+              }}
             >
-              {uniqueClassGroups.map((grp) => {
-                const isSelected = activeClass?.className === grp.className;
-                const firstEntry = grp.entries[0];
-                return (
-                  <button
-                    key={grp.className}
-                    type="button"
-                    onClick={() => setActiveClassId(firstEntry.id)}
-                    className={`min-h-[40px] shrink-0 rounded-xl border px-3.5 py-1.5 text-sm font-bold whitespace-nowrap transition-colors ${
-                      isSelected ? 'vm-chip-active' : ''
-                    }`}
-                    style={
-                      isSelected
-                        ? undefined
-                        : { borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }
-                    }
-                  >
-                    {grp.className}
-                    <span className="ml-1.5 font-mono-num text-xs font-semibold opacity-80">
-                      ({firstEntry.questions.length})
-                    </span>
-                  </button>
-                );
-              })}
-            </nav>
+              {activeClassSiblings.map((sib) => (
+                <option key={sib.id} value={sib.id}>
+                  {sib.subject || 'General'} ({sib.questions.length})
+                </option>
+              ))}
+            </select>
           )}
+        </div>
 
-          {/* Action Buttons */}
-          <div className="order-2 flex items-center gap-1.5 lg:order-3">
+        {stacked && renderClassChips(true)}
+
+        {resumePromptPos !== null && (
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setImportOpen(true)}
-              className="vm-btn-primary inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold whitespace-nowrap sm:px-3.5 sm:text-sm"
+              onClick={() => {
+                handleJumpToQuestion(resumePromptPos, false);
+                setResumePromptPos(null);
+              }}
+              className="vm-chip-active min-h-[38px] rounded-lg border px-2.5 py-1 text-xs font-bold"
             >
-              <Upload className="h-4 w-4 shrink-0" />
-              <span>Import</span>
+              Resume Q{resumePromptPos}
             </button>
-
             <button
               type="button"
-              onClick={toggleQuickTheme}
-              aria-label={isDarkNow ? 'Switch to light mode' : 'Switch to dark mode'}
-              title="Toggle theme (T)"
-              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border"
+              onClick={() => {
+                setCurrentIndex(0);
+                setResumePromptPos(null);
+              }}
+              className="min-h-[38px] rounded-lg border px-2.5 py-1 text-xs font-semibold"
               style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
             >
-              {isDarkNow ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              Start from 1
             </button>
+          </div>
+        )}
 
-            <button
-              type="button"
-              onClick={() => setHelpOpen(true)}
-              aria-label="Help and keyboard shortcuts"
-              title="Help & Shortcuts (?)"
-              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border"
-              style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
-            >
-              <HelpCircle className="h-4 w-4" />
-            </button>
+        {/* Mode & Range */}
+        <div className={`flex flex-wrap items-center gap-2 ${stacked ? 'justify-between' : ''}`}>
+          <div
+            className="flex items-center gap-1 rounded-xl border p-1"
+            style={{ backgroundColor: 'var(--vm-surface-2)', borderColor: 'var(--vm-border)' }}
+            role="group"
+            aria-label="Playback mode"
+          >
+            {(
+              [
+                { id: 'auto', label: 'Auto' },
+                { id: 'step', label: 'Step' },
+                { id: 'loop', label: 'Loop' },
+              ] as { id: PlaybackMode; label: string }[]
+            ).map((m) => {
+              const active = settings.playbackMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => updateSettings({ playbackMode: m.id })}
+                  className={`min-h-[34px] rounded-lg px-2.5 text-xs font-semibold whitespace-nowrap ${
+                    active ? 'vm-chip-active border' : ''
+                  }`}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
 
-            <button
-              type="button"
-              onClick={() => openSettings('voice')}
-              aria-label="Open settings"
-              title="Settings"
-              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border"
-              style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              aria-label="Question range mode"
+              value={rangeMode}
+              onChange={(e) => {
+                setRangeMode(e.target.value as RangeMode);
+                setCurrentIndex(0);
+              }}
+              className="min-h-[38px] rounded-lg border px-2 text-xs font-semibold"
+              style={{
+                backgroundColor: 'var(--vm-surface-2)',
+                borderColor: 'var(--vm-border)',
+                color: 'var(--vm-text)',
+              }}
             >
-              <Settings className="h-4 w-4" />
-            </button>
+              <option value="all">All ({sortedQuestions.length})</option>
+              <option value="range">Range</option>
+              <option value="single">Single</option>
+            </select>
+
+            {rangeMode === 'range' && (
+              <div className="flex items-center gap-1 font-mono-num text-xs">
+                <input
+                  type="number"
+                  min={1}
+                  value={rangeFrom}
+                  onChange={(e) => setRangeFrom(Math.max(1, Number(e.target.value)))}
+                  aria-label="Range start question"
+                  className="min-h-[38px] w-14 rounded-lg border px-1.5 text-center font-bold"
+                  style={{
+                    backgroundColor: 'var(--vm-surface-2)',
+                    borderColor: 'var(--vm-border)',
+                    color: 'var(--vm-text)',
+                  }}
+                />
+                <span>–</span>
+                <input
+                  type="number"
+                  min={1}
+                  value={rangeTo}
+                  onChange={(e) => setRangeTo(Math.max(1, Number(e.target.value)))}
+                  aria-label="Range end question"
+                  className="min-h-[38px] w-14 rounded-lg border px-1.5 text-center font-bold"
+                  style={{
+                    backgroundColor: 'var(--vm-surface-2)',
+                    borderColor: 'var(--vm-border)',
+                    color: 'var(--vm-text)',
+                  }}
+                />
+              </div>
+            )}
+
+            {rangeMode === 'single' && (
+              <input
+                type="number"
+                min={1}
+                value={singleNumber}
+                onChange={(e) => setSingleNumber(Math.max(1, Number(e.target.value)))}
+                aria-label="Single question number"
+                className="min-h-[38px] w-16 rounded-lg border px-1.5 font-mono-num text-xs font-bold"
+                style={{
+                  backgroundColor: 'var(--vm-surface-2)',
+                  borderColor: 'var(--vm-border)',
+                  color: 'var(--vm-text)',
+                }}
+              />
+            )}
           </div>
         </div>
-      </header>
+      </section>
+    );
 
-      {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 pb-24 sm:px-6 sm:py-6 md:pb-8">
-        {!activeClass ? (
-          <ImportReviewView
-            existingClasses={classes}
-            onSaveDrafts={handleSaveDrafts}
-          />
-        ) : (
-          <div className="space-y-4">
-            {/* Class Subtitle, Multi-Subject Selector, Resume Prompt & Range / Mode Controls */}
-            <div
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3"
-              style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
-            >
-              <div className="flex flex-wrap items-center gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h1 className="font-display text-lg font-extrabold">{activeClass.className}</h1>
-                    {activeClass.subject && (
-                      <span className="text-sm font-medium" style={{ color: 'var(--vm-text-muted)' }}>
-                        · {activeClass.subject}
-                      </span>
-                    )}
-                  </div>
-                </div>
+  // Reusable Transport Buttons Row
+  const renderTransportControls = (options?: { compact?: boolean; fadeSecondary?: boolean }) => {
+    const compact = options?.compact ?? false;
+    const fadeSec = options?.fadeSecondary ?? false;
+    const secondaryClass = fadeSec
+      ? `transition-opacity duration-300 ${
+          immersiveControlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`
+      : '';
+    const primaryClass = fadeSec
+      ? `transition-opacity duration-300 ${
+          immersiveControlsVisible ? 'opacity-100' : 'opacity-45 hover:opacity-100'
+        }`
+      : '';
 
-                {/* Second selector when a class has more than one subject */}
-                {activeClassSiblings.length > 1 && (
-                  <select
-                    aria-label="Select subject"
-                    value={activeClass.id}
-                    onChange={(e) => setActiveClassId(e.target.value)}
-                    className="min-h-[38px] rounded-lg border px-2.5 text-xs font-semibold"
-                    style={{
-                      backgroundColor: 'var(--vm-surface-2)',
-                      borderColor: 'var(--vm-border)',
-                      color: 'var(--vm-text)',
-                    }}
-                  >
-                    {activeClassSiblings.map((sib) => (
-                      <option key={sib.id} value={sib.id}>
-                        {sib.subject || 'General'} ({sib.questions.length})
-                      </option>
-                    ))}
-                  </select>
-                )}
+    return (
+      <div
+        className={`flex items-center justify-center ${
+          compact ? 'gap-1.5' : 'gap-2 sm:gap-3'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={handleStopRestart}
+          aria-label="Stop and restart"
+          title="Stop / Restart (S)"
+          className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border ${secondaryClass}`}
+          style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
+        >
+          <Square className={compact ? 'h-4 w-4' : 'h-5 w-5'} />
+        </button>
 
-                {/* Resume Prompt */}
-                {resumePromptPos !== null && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleJumpToQuestion(resumePromptPos, false);
-                        setResumePromptPos(null);
-                      }}
-                      className="vm-chip-active min-h-[36px] rounded-lg border px-3 py-1 text-xs font-bold"
-                    >
-                      Resume from Q{resumePromptPos}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCurrentIndex(0);
-                        setResumePromptPos(null);
-                      }}
-                      className="min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-semibold"
-                      style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
-                    >
-                      Start from 1
-                    </button>
-                  </div>
-                )}
-              </div>
+        <button
+          type="button"
+          onClick={handlePrevious}
+          aria-label="Previous question"
+          title="Previous (←)"
+          className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border ${secondaryClass}`}
+          style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
+        >
+          <SkipBack className={compact ? 'h-4 w-4' : 'h-5 w-5'} />
+        </button>
 
-              {/* Playback Mode & Range Selector */}
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Segmented Control for Mode */}
-                <div
-                  className="flex items-center gap-1 rounded-xl border p-1"
-                  style={{ backgroundColor: 'var(--vm-surface-2)', borderColor: 'var(--vm-border)' }}
-                  role="group"
-                  aria-label="Playback mode"
+        <button
+          type="button"
+          onClick={handlePlayPause}
+          aria-label={
+            isPlaying ? 'Pause' : status === 'waiting-step' ? 'Next' : status === 'paused' ? 'Resume' : 'Play'
+          }
+          className={`vm-btn-primary inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-3 text-sm font-bold sm:max-w-[16rem] sm:px-4 sm:text-base ${primaryClass}`}
+        >
+          {isPlaying ? (
+            <>
+              <Pause className="h-5 w-5 shrink-0" />
+              <span className={resolvedLayout === 'narrow' ? 'sr-only' : ''}>Pause</span>
+            </>
+          ) : status === 'waiting-step' ? (
+            <>
+              <SkipForward className="h-5 w-5 shrink-0" />
+              <span className={resolvedLayout === 'narrow' ? 'sr-only' : ''}>Next</span>
+            </>
+          ) : (
+            <>
+              <Play className="h-5 w-5 shrink-0" />
+              <span className={resolvedLayout === 'narrow' ? 'sr-only' : ''}>
+                {status === 'paused' ? 'Resume' : 'Play'}
+              </span>
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleNext}
+          aria-label="Next question"
+          title="Next (→)"
+          className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border ${secondaryClass}`}
+          style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
+        >
+          <SkipForward className={compact ? 'h-4 w-4' : 'h-5 w-5'} />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleRepeat}
+          aria-label="Repeat current question"
+          title="Repeat (R)"
+          className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border ${secondaryClass}`}
+          style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
+        >
+          <RotateCcw className={compact ? 'h-4 w-4' : 'h-5 w-5'} />
+        </button>
+      </div>
+    );
+  };
+
+  const showDebugOverlay = (urlDebugEnabled || settings.layoutDebugOverlay) && !debugDismissed;
+
+  return (
+    <div
+      className="vm-shell flex flex-col"
+      style={{ backgroundColor: 'var(--vm-bg)', color: 'var(--vm-text)' }}
+    >
+      {/* Top Bar (hidden in Immersive view; full-width edge-to-edge) */}
+      {!immersiveView && (
+        <header
+          className="z-30 shrink-0 border-b pt-safe"
+          style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
+        >
+          <div className="flex w-full items-center justify-between gap-1.5 px-2 py-2 sm:gap-2 sm:px-4">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+              <span
+                className={`font-display font-extrabold tracking-tight whitespace-nowrap ${
+                  resolvedLayout === 'narrow' ? 'text-base' : 'text-lg sm:text-xl'
+                }`}
+                style={{ color: 'var(--vm-primary)' }}
+              >
+                VoiceMark
+              </span>
+
+              {/* Show class chips in header on non-3-zone desktop modes when space permits */}
+              {!isThreeZone && resolvedLayout !== 'narrow' && (
+                <div className="hidden min-w-0 sm:flex">{renderClassChips(false)}</div>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                aria-label="Import answer key"
+                className="vm-btn-primary inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold whitespace-nowrap sm:px-3.5 sm:text-sm"
+                title="Import answer key"
+              >
+                <Upload className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">Import</span>
+              </button>
+
+              {activeClass && resolvedLayout !== 'narrow' && (
+                <button
+                  type="button"
+                  onClick={() => setImmersiveView(true)}
+                  aria-label="Immersive view"
+                  title="Immersive view (I)"
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border"
+                  style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
                 >
-                  {(
-                    [
-                      { id: 'auto', label: 'Auto-run' },
-                      { id: 'step', label: 'Step' },
-                      { id: 'loop', label: 'Loop' },
-                    ] as { id: PlaybackMode; label: string }[]
-                  ).map((m) => {
-                    const active = settings.playbackMode === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => updateSettings({ playbackMode: m.id })}
-                        className={`min-h-[34px] rounded-lg px-2.5 text-xs font-semibold whitespace-nowrap ${
-                          active ? 'vm-chip-active border' : ''
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                  <Monitor className="h-4 w-4 shrink-0" />
+                </button>
+              )}
 
-                {/* Range Mode */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <select
-                    aria-label="Question range mode"
-                    value={rangeMode}
-                    onChange={(e) => {
-                      setRangeMode(e.target.value as RangeMode);
-                      setCurrentIndex(0);
-                    }}
-                    className="min-h-[40px] rounded-lg border px-2.5 text-xs font-semibold"
-                    style={{
-                      backgroundColor: 'var(--vm-surface-2)',
-                      borderColor: 'var(--vm-border)',
-                      color: 'var(--vm-text)',
-                    }}
-                  >
-                    <option value="all">Whole class ({sortedQuestions.length})</option>
-                    <option value="range">Range (from–to)</option>
-                    <option value="single">Single question</option>
-                  </select>
+              {viewportInfo.width >= 480 && (
+                <button
+                  type="button"
+                  onClick={() => void toggleFullscreen()}
+                  aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
+                  title="Full screen (F)"
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border"
+                  style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
+                >
+                  {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+                </button>
+              )}
 
-                  {rangeMode === 'range' && (
-                    <div className="flex items-center gap-1 font-mono-num text-xs">
-                      <input
-                        type="number"
-                        min={1}
-                        value={rangeFrom}
-                        onChange={(e) => setRangeFrom(Math.max(1, Number(e.target.value)))}
-                        aria-label="Range start question"
-                        className="min-h-[40px] w-16 rounded-lg border px-2 text-center font-bold"
-                        style={{
-                          backgroundColor: 'var(--vm-surface-2)',
-                          borderColor: 'var(--vm-border)',
-                          color: 'var(--vm-text)',
-                        }}
-                      />
-                      <span>to</span>
-                      <input
-                        type="number"
-                        min={1}
-                        value={rangeTo}
-                        onChange={(e) => setRangeTo(Math.max(1, Number(e.target.value)))}
-                        aria-label="Range end question"
-                        className="min-h-[40px] w-16 rounded-lg border px-2 text-center font-bold"
-                        style={{
-                          backgroundColor: 'var(--vm-surface-2)',
-                          borderColor: 'var(--vm-border)',
-                          color: 'var(--vm-text)',
-                        }}
-                      />
-                    </div>
-                  )}
+              <button
+                type="button"
+                onClick={toggleQuickTheme}
+                aria-label={isDarkNow ? 'Switch to light mode' : 'Switch to dark mode'}
+                title="Toggle theme (T)"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border"
+                style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
+              >
+                {isDarkNow ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </button>
 
-                  {rangeMode === 'single' && (
-                    <input
-                      type="number"
-                      min={1}
-                      value={singleNumber}
-                      onChange={(e) => setSingleNumber(Math.max(1, Number(e.target.value)))}
-                      aria-label="Single question number"
-                      className="min-h-[40px] w-20 rounded-lg border px-2 font-mono-num text-xs font-bold"
-                      style={{
-                        backgroundColor: 'var(--vm-surface-2)',
-                        borderColor: 'var(--vm-border)',
-                        color: 'var(--vm-text)',
-                      }}
-                    />
-                  )}
-                </div>
+              {viewportInfo.width >= 480 && (
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen(true)}
+                  aria-label="Help and keyboard shortcuts"
+                  title="Help & Shortcuts (?)"
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border"
+                  style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
+                >
+                  <HelpCircle className="h-4 w-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => openSettings('voice')}
+                aria-label="Open settings"
+                title="Settings"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border"
+                style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile/Narrow class chip strip under header row */}
+          {!isThreeZone && uniqueClassGroups.length > 0 && (
+            <div className="px-2.5 pb-2 sm:hidden">{renderClassChips(false)}</div>
+          )}
+        </header>
+      )}
+
+      {/* Fullscreen Fallback Notice */}
+      {fullscreenNotice && (
+        <div
+          role="status"
+          className="shrink-0 border-b px-4 py-2 text-center text-xs font-semibold"
+          style={{ backgroundColor: 'var(--vm-primary-soft)', borderColor: 'var(--vm-primary)' }}
+        >
+          {fullscreenNotice}
+        </div>
+      )}
+
+      {/* Main Content Area (100% width, flex-1 min-h-0 so zero page scroll) */}
+      <main className="min-h-0 w-full flex-1 overflow-hidden">
+        {!activeClass ? (
+          <div className="h-full w-full overflow-y-auto px-3 py-4 pb-safe sm:px-6 sm:py-6">
+            <ImportReviewView existingClasses={classes} onSaveDrafts={handleSaveDrafts} />
+          </div>
+        ) : immersiveView ? (
+          /* IMMERSIVE VIEW: Full-screen stage + fading controls (Play/Pause never hidden permanently) */
+          <div
+            className="relative flex h-full w-full flex-col gap-3 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-5"
+          >
+            {/* Floating Immersive Bar (fades after 3s idle) */}
+            <div
+              className={`flex shrink-0 items-center justify-between gap-2 transition-opacity duration-300 ${
+                immersiveControlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
+              }`}
+            >
+              <div className="text-sm font-bold" style={{ color: 'var(--vm-text-muted)' }}>
+                {activeClass.className}
+                {activeClass.subject ? ` · ${activeClass.subject}` : ''} · {settings.rate.toFixed(2)}×
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void toggleFullscreen()}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold"
+                  style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface)' }}
+                >
+                  {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+                  <span>{isFullscreen ? 'Exit full screen' : 'Full screen'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImmersiveView(false)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold"
+                  style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface)' }}
+                >
+                  <X className="h-4 w-4" />
+                  <span>Exit immersive</span>
+                </button>
               </div>
             </div>
 
-            {/* Responsive Two-Column Workspace */}
-            <div
-              className={`grid gap-4 sm:gap-5 ${
-                settings.showAnswerGrid
-                  ? isShortLandscape
-                    ? 'grid-cols-2 items-start'
-                    : 'lg:grid-cols-12 lg:items-start'
-                  : 'mx-auto max-w-3xl'
-              }`}
-            >
-              {/* Primary Column: Stage + Transport + Speed */}
-              <div
-                className={`space-y-4 ${
-                  settings.showAnswerGrid && !isShortLandscape ? 'lg:col-span-6 xl:col-span-5' : ''
-                }`}
-              >
+            <div className="min-h-0 flex-1">
+              <CalloutStage
+                currentQuestion={currentQuestion}
+                currentIndex={currentIndex}
+                totalInPlayList={playList.length}
+                status={status}
+                countdownValue={countdownValue}
+                hasSpokenCurrent={hasSpokenCurrent}
+                settings={settings}
+                onUpdateSettings={updateSettings}
+                speechSupported={speechSupported}
+                wakeLockSupported={wakeLockSupported}
+                wakeLockActive={wakeLockActive}
+                immersive
+              />
+            </div>
+
+            <div className="mx-auto w-full max-w-[36rem] shrink-0">
+              {renderTransportControls({ fadeSecondary: true })}
+            </div>
+          </div>
+        ) : resolvedLayout === 'ultrawide' ? (
+          /* ULTRAWIDE (21:9, 32:9): 3-Zone Dashboard across full width */
+          <div
+            className={`grid h-full min-h-0 w-full gap-4 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${
+              settings.showAnswerGrid
+                ? 'grid-cols-[minmax(18rem,21%)_minmax(24rem,37%)_1fr]'
+                : 'grid-cols-[minmax(20rem,26%)_1fr]'
+            }`}
+          >
+            {/* Left Rail: Class, Voice & Speed */}
+            <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
+              {renderClassControls(true)}
+              <SpeedPanel
+                settings={settings}
+                onUpdateSettings={updateSettings}
+                onApplyProfile={applyVoiceProfile}
+                status={status}
+                onApplyNow={() => void runQuestionAt(currentIndex, isPlaying)}
+                remainingCount={remainingCount}
+                singleColumn
+                compact={settings.density === 'compact'}
+              />
+            </aside>
+
+            {/* Centre: Very Large Stage + Transport */}
+            <div className="flex min-h-0 flex-col gap-3">
+              <div className="min-h-0 flex-1">
                 <CalloutStage
                   currentQuestion={currentQuestion}
                   currentIndex={currentIndex}
@@ -1156,88 +1475,322 @@ export default function App() {
                   speechSupported={speechSupported}
                   wakeLockSupported={wakeLockSupported}
                   wakeLockActive={wakeLockActive}
-                  compact={isShortLandscape || settings.density === 'compact'}
+                  compact={settings.density === 'compact'}
                 />
+              </div>
+              <div
+                className="shrink-0 rounded-2xl border p-3"
+                style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
+              >
+                {renderTransportControls()}
+              </div>
+            </div>
 
-                {/* Inline Transport Controls (hidden on mobile portrait where sticky bottom bar handles thumb reach; visible on md+ and landscape) */}
-                <div
-                  className={`rounded-2xl border p-3 sm:p-4 ${
-                    isShortLandscape ? 'block' : 'hidden md:block'
-                  }`}
-                  style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
-                >
-                  <div className="flex items-center justify-center gap-2 sm:gap-3">
+            {/* Right: Wide Multi-Column Answer Grid */}
+            {settings.showAnswerGrid && (
+              <div className="min-h-0">
+                <AnswerGrid
+                  questions={playList}
+                  currentQuestionNumber={currentQuestion?.number ?? null}
+                  completedNumbers={completedNumbers}
+                  settings={settings}
+                  onUpdateSettings={updateSettings}
+                  onJumpToQuestion={handleJumpToQuestion}
+                  jumpInputRef={jumpInputRef}
+                  tally={tally}
+                  onSetTally={handleSetTally}
+                  onResetTally={() => setTally({})}
+                  compact={settings.density === 'compact'}
+                />
+              </div>
+            )}
+          </div>
+        ) : resolvedLayout === 'laptop' ? (
+          /* LAPTOP / DESKTOP (16:9, 16:10): 3 Zones */
+          <div
+            className={`grid h-full min-h-0 w-full gap-3 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] ${
+              settings.showAnswerGrid
+                ? 'grid-cols-[minmax(16rem,25%)_1fr_minmax(17rem,30%)]'
+                : 'grid-cols-[minmax(18rem,28%)_1fr]'
+            }`}
+          >
+            {/* Left Rail: Class chips, Voice & Speed */}
+            <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
+              {renderClassControls(true)}
+              <SpeedPanel
+                settings={settings}
+                onUpdateSettings={updateSettings}
+                onApplyProfile={applyVoiceProfile}
+                status={status}
+                onApplyNow={() => void runQuestionAt(currentIndex, isPlaying)}
+                remainingCount={remainingCount}
+                singleColumn
+                compact={settings.density === 'compact'}
+              />
+            </aside>
+
+            {/* Centre: Large Stage + Transport */}
+            <div className="flex min-h-0 flex-col gap-3">
+              <div className="min-h-0 flex-1">
+                <CalloutStage
+                  currentQuestion={currentQuestion}
+                  currentIndex={currentIndex}
+                  totalInPlayList={playList.length}
+                  status={status}
+                  countdownValue={countdownValue}
+                  hasSpokenCurrent={hasSpokenCurrent}
+                  settings={settings}
+                  onUpdateSettings={updateSettings}
+                  speechSupported={speechSupported}
+                  wakeLockSupported={wakeLockSupported}
+                  wakeLockActive={wakeLockActive}
+                  compact={settings.density === 'compact'}
+                />
+              </div>
+              <div
+                className="shrink-0 rounded-2xl border p-3"
+                style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
+              >
+                {renderTransportControls()}
+              </div>
+            </div>
+
+            {/* Right: Answer Grid */}
+            {settings.showAnswerGrid && (
+              <div className="min-h-0">
+                <AnswerGrid
+                  questions={playList}
+                  currentQuestionNumber={currentQuestion?.number ?? null}
+                  completedNumbers={completedNumbers}
+                  settings={settings}
+                  onUpdateSettings={updateSettings}
+                  onJumpToQuestion={handleJumpToQuestion}
+                  jumpInputRef={jumpInputRef}
+                  tally={tally}
+                  onSetTally={handleSetTally}
+                  onResetTally={() => setTally({})}
+                  compact={settings.density === 'compact'}
+                />
+              </div>
+            )}
+          </div>
+        ) : resolvedLayout === 'tablet' ? (
+          /* TABLET & SQUARE-ISH (0.8 - 1.35): Two comfortable columns */
+          <div
+            className={`grid h-full min-h-0 w-full gap-3 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] ${
+              settings.showAnswerGrid ? 'grid-cols-2' : 'grid-cols-1'
+            }`}
+          >
+            <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-0.5">
+              {renderClassControls(false)}
+              <div className="min-h-[14rem] flex-1">
+                <CalloutStage
+                  currentQuestion={currentQuestion}
+                  currentIndex={currentIndex}
+                  totalInPlayList={playList.length}
+                  status={status}
+                  countdownValue={countdownValue}
+                  hasSpokenCurrent={hasSpokenCurrent}
+                  settings={settings}
+                  onUpdateSettings={updateSettings}
+                  speechSupported={speechSupported}
+                  wakeLockSupported={wakeLockSupported}
+                  wakeLockActive={wakeLockActive}
+                  compact={settings.density === 'compact'}
+                />
+              </div>
+              <div
+                className="shrink-0 rounded-2xl border p-2.5"
+                style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
+              >
+                {renderTransportControls()}
+              </div>
+              <div className="shrink-0">
+                <SpeedPanel
+                  settings={settings}
+                  onUpdateSettings={updateSettings}
+                  onApplyProfile={applyVoiceProfile}
+                  status={status}
+                  onApplyNow={() => void runQuestionAt(currentIndex, isPlaying)}
+                  remainingCount={remainingCount}
+                  compact={settings.density === 'compact'}
+                />
+              </div>
+            </div>
+
+            {settings.showAnswerGrid && (
+              <div className="min-h-0">
+                <AnswerGrid
+                  questions={playList}
+                  currentQuestionNumber={currentQuestion?.number ?? null}
+                  completedNumbers={completedNumbers}
+                  settings={settings}
+                  onUpdateSettings={updateSettings}
+                  onJumpToQuestion={handleJumpToQuestion}
+                  jumpInputRef={jumpInputRef}
+                  tally={tally}
+                  onSetTally={handleSetTally}
+                  onResetTally={() => setTally({})}
+                  compact={settings.density === 'compact'}
+                />
+              </div>
+            )}
+          </div>
+        ) : resolvedLayout === 'phone-landscape' ? (
+          /* PHONE LANDSCAPE / SHORT SCREEN (height < 500px): Two compact columns */
+          <div
+            className={`grid h-full min-h-0 w-full gap-2 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] ${
+              settings.showAnswerGrid ? 'grid-cols-2' : 'grid-cols-1'
+            }`}
+          >
+            {/* Left: Stage + Transport + Compact Speed */}
+            <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto pr-0.5">
+              <div className="min-h-[10.5rem] flex-1">
+                <CalloutStage
+                  currentQuestion={currentQuestion}
+                  currentIndex={currentIndex}
+                  totalInPlayList={playList.length}
+                  status={status}
+                  countdownValue={countdownValue}
+                  hasSpokenCurrent={hasSpokenCurrent}
+                  settings={settings}
+                  onUpdateSettings={updateSettings}
+                  speechSupported={speechSupported}
+                  wakeLockSupported={wakeLockSupported}
+                  wakeLockActive={wakeLockActive}
+                  compact
+                />
+              </div>
+              <div
+                className="shrink-0 rounded-xl border p-1.5"
+                style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
+              >
+                {renderTransportControls({ compact: true })}
+              </div>
+              <div className="shrink-0">
+                <SpeedPanel
+                  settings={settings}
+                  onUpdateSettings={updateSettings}
+                  onApplyProfile={applyVoiceProfile}
+                  status={status}
+                  onApplyNow={() => void runQuestionAt(currentIndex, isPlaying)}
+                  remainingCount={remainingCount}
+                  compact
+                />
+              </div>
+            </div>
+
+            {/* Right: Mode/Range + Answer Grid */}
+            {settings.showAnswerGrid && (
+              <div className="flex min-h-0 flex-col gap-1.5">
+                <div className="shrink-0">{renderClassControls(false)}</div>
+                <div className="min-h-0 flex-1">
+                  <AnswerGrid
+                    questions={playList}
+                    currentQuestionNumber={currentQuestion?.number ?? null}
+                    completedNumbers={completedNumbers}
+                    settings={settings}
+                    onUpdateSettings={updateSettings}
+                    onJumpToQuestion={handleJumpToQuestion}
+                    jumpInputRef={jumpInputRef}
+                    tally={tally}
+                    onSetTally={handleSetTally}
+                    onResetTally={() => setTally({})}
+                    compact
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          /* PHONE PORTRAIT & NARROW (< 320px): Stage top -> Grid middle -> Sticky bottom Transport + Speed bar */
+          <div className="flex h-full min-h-0 w-full flex-col gap-2 p-2 pb-0">
+            {/* Top: Stage */}
+            <div
+              className="shrink-0"
+              style={{
+                height: settings.showAnswerGrid
+                  ? resolvedLayout === 'narrow'
+                    ? '34%'
+                    : '36%'
+                  : '100%',
+                minHeight: '10.5rem',
+                flex: settings.showAnswerGrid ? '0 0 auto' : '1 1 0%',
+              }}
+            >
+              <CalloutStage
+                currentQuestion={currentQuestion}
+                currentIndex={currentIndex}
+                totalInPlayList={playList.length}
+                status={status}
+                countdownValue={countdownValue}
+                hasSpokenCurrent={hasSpokenCurrent}
+                settings={settings}
+                onUpdateSettings={updateSettings}
+                speechSupported={speechSupported}
+                wakeLockSupported={wakeLockSupported}
+                wakeLockActive={wakeLockActive}
+                compact
+              />
+            </div>
+
+            {/* Middle: Answer Grid (or Mode/Range when grid hidden) */}
+            {settings.showAnswerGrid && (
+              <div className="min-h-0 flex-1">
+                <AnswerGrid
+                  questions={playList}
+                  currentQuestionNumber={currentQuestion?.number ?? null}
+                  completedNumbers={completedNumbers}
+                  settings={settings}
+                  onUpdateSettings={updateSettings}
+                  onJumpToQuestion={handleJumpToQuestion}
+                  jumpInputRef={jumpInputRef}
+                  tally={tally}
+                  onSetTally={handleSetTally}
+                  onResetTally={() => setTally({})}
+                  compact
+                />
+              </div>
+            )}
+
+            {/* Bottom Sticky Thumb Bar: Transport + Live Speed Controls */}
+            <div
+              className="shrink-0 -mx-2 border-t px-2.5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+              style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
+            >
+              {/* Expandable full Speed, Mode & Quick Actions drawer */}
+              {mobileSpeedExpanded && (
+                <div className="mb-2 max-h-[42dvh] space-y-2 overflow-y-auto">
+                  <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
-                      onClick={handleStopRestart}
-                      aria-label="Stop and restart"
-                      title="Stop / Restart (S)"
-                      className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl border"
+                      onClick={() => setImmersiveView(true)}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold"
                       style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
                     >
-                      <Square className="h-5 w-5" />
+                      <Monitor className="h-4 w-4" />
+                      <span>Immersive</span>
                     </button>
-
                     <button
                       type="button"
-                      onClick={handlePrevious}
-                      aria-label="Previous question"
-                      title="Previous (←)"
-                      className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl border"
+                      onClick={() => void toggleFullscreen()}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold"
                       style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
                     >
-                      <SkipBack className="h-5 w-5" />
+                      {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+                      <span>{isFullscreen ? 'Exit full' : 'Full screen'}</span>
                     </button>
-
                     <button
                       type="button"
-                      onClick={handlePlayPause}
-                      className="vm-btn-primary inline-flex min-h-[52px] min-w-[132px] flex-1 items-center justify-center gap-2 rounded-xl px-5 text-base font-bold"
-                    >
-                      {isPlaying ? (
-                        <>
-                          <Pause className="h-5 w-5" />
-                          <span>Pause</span>
-                        </>
-                      ) : status === 'waiting-step' ? (
-                        <>
-                          <SkipForward className="h-5 w-5" />
-                          <span>Next</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play className="h-5 w-5" />
-                          <span>{status === 'paused' ? 'Resume' : 'Play'}</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleNext}
-                      aria-label="Next question"
-                      title="Next (→)"
-                      className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl border"
+                      onClick={() => setHelpOpen(true)}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold"
                       style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
                     >
-                      <SkipForward className="h-5 w-5" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleRepeat}
-                      aria-label="Repeat current question"
-                      title="Repeat (R)"
-                      className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl border"
-                      style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
-                    >
-                      <RotateCcw className="h-5 w-5" />
+                      <HelpCircle className="h-4 w-4" />
+                      <span>Help</span>
                     </button>
                   </div>
-                </div>
-
-                {/* Speed Panel (always visible on main screen under transport controls) */}
-                {!isShortLandscape && (
+                  {renderClassControls(false)}
                   <SpeedPanel
                     settings={settings}
                     onUpdateSettings={updateSettings}
@@ -1245,124 +1798,95 @@ export default function App() {
                     status={status}
                     onApplyNow={() => void runQuestionAt(currentIndex, isPlaying)}
                     remainingCount={remainingCount}
-                    compact={settings.density === 'compact'}
+                    compact
                   />
-                )}
-              </div>
-
-              {/* Secondary Column: Speed (in short landscape) + Answer Grid */}
-              {(settings.showAnswerGrid || isShortLandscape) && (
-                <div
-                  className={`space-y-4 ${
-                    !isShortLandscape ? 'lg:col-span-6 xl:col-span-7' : ''
-                  }`}
-                >
-                  {isShortLandscape && (
-                    <SpeedPanel
-                      settings={settings}
-                      onUpdateSettings={updateSettings}
-                      onApplyProfile={applyVoiceProfile}
-                      status={status}
-                      onApplyNow={() => void runQuestionAt(currentIndex, isPlaying)}
-                      remainingCount={remainingCount}
-                      compact
-                    />
-                  )}
-
-                  {settings.showAnswerGrid && (
-                    <AnswerGrid
-                      questions={playList}
-                      currentQuestionNumber={currentQuestion?.number ?? null}
-                      completedNumbers={completedNumbers}
-                      settings={settings}
-                      onJumpToQuestion={handleJumpToQuestion}
-                      jumpInputRef={jumpInputRef}
-                      tally={tally}
-                      onSetTally={handleSetTally}
-                      onResetTally={() => setTally({})}
-                    />
-                  )}
                 </div>
               )}
+
+              {/* Compact Always-Reachable Speed Strip */}
+              <div className="mb-1.5 flex items-center gap-2">
+                <label
+                  htmlFor="vm-mobile-rate"
+                  className="shrink-0 font-mono-num text-xs font-bold"
+                  style={{ color: 'var(--vm-primary)' }}
+                >
+                  {settings.rate.toFixed(2)}×
+                </label>
+                <input
+                  id="vm-mobile-rate"
+                  type="range"
+                  min={0.5}
+                  max={2.5}
+                  step={0.05}
+                  value={settings.rate}
+                  onChange={(e) =>
+                    updateSettings({ rate: parseFloat(e.target.value), pacePreset: 'custom' })
+                  }
+                  aria-label="Voice speed"
+                  className="vm-slider flex-1"
+                />
+                <span className="shrink-0 font-mono-num text-xs" style={{ color: 'var(--vm-text-muted)' }}>
+                  {settings.gapSeconds.toFixed(1)}s
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileSpeedExpanded((v) => !v)}
+                  aria-expanded={mobileSpeedExpanded}
+                  aria-label="More pace and range controls"
+                  className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg border px-2 text-xs font-semibold ${
+                    mobileSpeedExpanded ? 'vm-chip-active' : ''
+                  }`}
+                  style={
+                    mobileSpeedExpanded
+                      ? undefined
+                      : { borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }
+                  }
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  {resolvedLayout !== 'narrow' && <span>Pace</span>}
+                </button>
+              </div>
+
+              {renderTransportControls({ compact: true })}
             </div>
           </div>
         )}
       </main>
 
-      {/* Mobile Portrait Thumb-Reachable Sticky Transport Bar */}
-      {activeClass && !isShortLandscape && (
-        <div
-          className="fixed bottom-0 left-0 right-0 z-30 border-t px-3 py-2 pb-safe md:hidden"
-          style={{ backgroundColor: 'var(--vm-surface)', borderColor: 'var(--vm-border)' }}
+      {/* Layout Check Debug Overlay (?debug=1 or Settings > Advanced) */}
+      {showDebugOverlay && (
+        <aside
+          aria-label="Layout check overlay"
+          className="fixed bottom-2 left-2 z-50 flex items-center gap-2 rounded-xl border px-3 py-1.5 font-mono-num text-xs shadow-lg"
+          style={{
+            backgroundColor: 'var(--vm-surface)',
+            borderColor: 'var(--vm-primary)',
+            color: 'var(--vm-text)',
+          }}
         >
-          <div className="mx-auto flex max-w-md items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={handleStopRestart}
-              aria-label="Stop and restart"
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border"
-              style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
-            >
-              <Square className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={handlePrevious}
-              aria-label="Previous question"
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border"
-              style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
-            >
-              <SkipBack className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={handlePlayPause}
-              className="vm-btn-primary inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold"
-            >
-              {isPlaying ? (
-                <>
-                  <Pause className="h-5 w-5" />
-                  <span>Pause</span>
-                </>
-              ) : status === 'waiting-step' ? (
-                <>
-                  <SkipForward className="h-5 w-5" />
-                  <span>Next</span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-5 w-5" />
-                  <span>{status === 'paused' ? 'Resume' : 'Play'}</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleNext}
-              aria-label="Next question"
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border"
-              style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
-            >
-              <SkipForward className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleRepeat}
-              aria-label="Repeat question"
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border"
-              style={{ borderColor: 'var(--vm-border)', backgroundColor: 'var(--vm-surface-2)' }}
-            >
-              <RotateCcw className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
+          <span>
+            {viewportInfo.width}×{viewportInfo.height} · AR {viewportInfo.aspectRatio.toFixed(2)} · DPR{' '}
+            {viewportInfo.dpr.toFixed(2)} · {resolvedLayout}
+            {settings.layoutMode !== 'auto' ? ` (${settings.layoutMode})` : ''}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              if (settings.layoutDebugOverlay) {
+                updateSettings({ layoutDebugOverlay: false });
+              } else {
+                setDebugDismissed(true);
+              }
+            }}
+            aria-label="Close layout check"
+            className="rounded p-1 hover:opacity-75"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </aside>
       )}
 
-      {/* Import Modal */}
+      {/* Import Modal (centred up to 60rem) */}
       {importOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-2 sm:p-4"
@@ -1374,7 +1898,7 @@ export default function App() {
           }}
         >
           <div
-            className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border shadow-xl"
+            className="flex max-h-[92dvh] w-full max-w-[min(60rem,96vw)] flex-col overflow-hidden rounded-2xl border shadow-xl"
             style={{ backgroundColor: 'var(--vm-bg)', borderColor: 'var(--vm-border)', color: 'var(--vm-text)' }}
           >
             <div
@@ -1394,7 +1918,7 @@ export default function App() {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
               <ImportReviewView
                 existingClasses={classes}
                 onSaveDrafts={handleSaveDrafts}
@@ -1448,6 +1972,8 @@ export default function App() {
           }}
           wakeLockSupported={wakeLockSupported}
           wakeLockError={wakeLockError}
+          viewportInfo={viewportInfo}
+          resolvedLayout={resolvedLayout}
         />
       )}
 

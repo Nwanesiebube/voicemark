@@ -97,13 +97,17 @@ export const DEFAULT_SETTINGS: AppSettings = {
   uiScale: 100,
   density: 'comfortable',
   reduceAnimations: false,
+  layoutMode: 'auto',
 
   answerVisibility: 'show',
   showAnswerGrid: true,
+  fitAllQuestions: true,
   keepScreenAwake: false,
   playbackMode: 'auto',
   markingTallyEnabled: false,
   headsetControlsEnabled: true,
+
+  layoutDebugOverlay: false,
 };
 
 export function safeReadStorage<T>(key: string, fallback: T): T {
