@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>VoiceMark — Objective Marking Caller</title>
+    <meta
+      name="description"
+      content="Voice-guided objective marking caller for teachers. Import answer keys and hear correct options spoken aloud at your chosen pace."
+    />
+    <meta property="og:title" content="VoiceMark — Objective Marking Caller" />
+    <meta
+      property="og:description"
+      content="Voice-guided objective marking caller for teachers. Import answer keys and hear correct options spoken aloud at your chosen pace."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('voicemark_boot_theme_v1');
+          if (raw) {
+            var boot = JSON.parse(raw);
+            var root = document.documentElement;
+            if (boot.isDark) {
+              root.classList.add('dark');
+            } else {
+              root.classList.remove('dark');
+            }
+            if (boot.isHighContrast) {
+              root.classList.add('high-contrast');
+            }
+            if (boot.vars) {
+              Object.keys(boot.vars).forEach(function (k) {
+                root.style.setProperty(k, boot.vars[k]);
+              });
+            }
+            if (boot.scale) {
+              root.style.fontSize = boot.scale + '%';
+            }
+          } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {
+          // Ignore storage access errors
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

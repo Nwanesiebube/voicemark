@@ -1,0 +1,6 @@
+{
+  "name": "VoiceMark",
+  "description": "Voice-guided objective marking caller for teachers. Import answer keys and hear correct options spoken aloud at your chosen pace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
