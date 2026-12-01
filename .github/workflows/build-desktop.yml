@@ -1,0 +1,279 @@
+# Save this file at: .github/workflows/build-desktop.yml
+# Start a build by pushing a tag (e.g. v1.0.0) or via Actions > Build desktop app > Run workflow.
+
+name: Build desktop app
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'App version (e.g. 1.0.0)'
+        required: true
+        default: '1.0.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install app dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Install Electron and electron-builder
+        shell: bash
+        run: npm install --save-dev electron@^45.5.0 electron-builder@^26.18.0
+
+      - name: Generate Electron main process and patch package.json
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          mkdir -p electron
+
+          cat <<'EOF' > electron/main.cjs
+          const { app, BrowserWindow, powerSaveBlocker, protocol, shell } = require('electron');
+          const fs = require('fs');
+          const path = require('path');
+
+          protocol.registerSchemesAsPrivileged([
+            {
+              scheme: 'app',
+              privileges: {
+                standard: true,
+                secure: true,
+                supportFetchAPI: true,
+              },
+            },
+          ]);
+
+          const MIME_TYPES = {
+            '.html': 'text/html; charset=utf-8',
+            '.js': 'application/javascript; charset=utf-8',
+            '.mjs': 'application/javascript; charset=utf-8',
+            '.css': 'text/css; charset=utf-8',
+            '.json': 'application/json; charset=utf-8',
+            '.svg': 'image/svg+xml',
+            '.png': 'image/png',
+            '.jpg': 'image/jpeg',
+            '.gif': 'image/gif',
+            '.webp': 'image/webp',
+            '.ico': 'image/x-icon',
+            '.woff': 'font/woff',
+            '.woff2': 'font/woff2',
+            '.ttf': 'font/ttf',
+            '.txt': 'text/plain; charset=utf-8',
+            '.wasm': 'application/wasm',
+          };
+
+          const distDir = path.resolve(__dirname, '..', 'dist');
+          let powerSaveId = null;
+
+          function isInsideDist(targetPath) {
+            return targetPath === distDir || targetPath.startsWith(distDir + path.sep);
+          }
+
+          function createMainWindow() {
+            const win = new BrowserWindow({
+              width: 1280,
+              height: 800,
+              minWidth: 360,
+              minHeight: 520,
+              autoHideMenuBar: true,
+              webPreferences: {
+                contextIsolation: true,
+                nodeIntegration: false,
+                backgroundThrottling: false,
+              },
+            });
+
+            win.webContents.setWindowOpenHandler(({ url }) => {
+              if (url.startsWith('http://') || url.startsWith('https://')) {
+                shell.openExternal(url);
+              }
+              return { action: 'deny' };
+            });
+
+            win.webContents.on('will-navigate', (event, url) => {
+              if (!url.startsWith('app://')) {
+                event.preventDefault();
+                if (url.startsWith('http://') || url.startsWith('https://')) {
+                  shell.openExternal(url);
+                }
+              }
+            });
+
+            win.loadURL('app://voicemark/index.html');
+          }
+
+          app.whenReady().then(() => {
+            powerSaveId = powerSaveBlocker.start('prevent-display-sleep');
+
+            protocol.handle('app', async (request) => {
+              try {
+                const reqUrl = new URL(request.url);
+                let pathname = decodeURIComponent(reqUrl.pathname || '/');
+                if (pathname === '/') pathname = '/index.html';
+
+                const relativePath = pathname.replace(/^\/+/, '');
+                let resolvedPath = path.resolve(distDir, relativePath);
+
+                if (!isInsideDist(resolvedPath)) {
+                  return new Response('Forbidden', { status: 403 });
+                }
+
+                let fileExists = false;
+                try {
+                  const stat = await fs.promises.stat(resolvedPath);
+                  if (stat.isDirectory()) {
+                    resolvedPath = path.join(resolvedPath, 'index.html');
+                    const idxStat = await fs.promises.stat(resolvedPath);
+                    fileExists = idxStat.isFile();
+                  } else {
+                    fileExists = stat.isFile();
+                  }
+                } catch {
+                  fileExists = false;
+                }
+
+                if (!fileExists) {
+                  if (!path.extname(relativePath)) {
+                    resolvedPath = path.join(distDir, 'index.html');
+                  } else {
+                    return new Response('Not Found', { status: 404 });
+                  }
+                }
+
+                const ext = path.extname(resolvedPath).toLowerCase();
+                const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+                const data = await fs.promises.readFile(resolvedPath);
+
+                return new Response(data, {
+                  status: 200,
+                  headers: { 'Content-Type': contentType },
+                });
+              } catch {
+                return new Response('Internal Server Error', { status: 500 });
+              }
+            });
+
+            createMainWindow();
+
+            app.on('activate', () => {
+              if (BrowserWindow.getAllWindows().length === 0) {
+                createMainWindow();
+              }
+            });
+          });
+
+          app.on('window-all-closed', () => {
+            app.quit();
+          });
+
+          app.on('will-quit', () => {
+            if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
+              powerSaveBlocker.stop(powerSaveId);
+            }
+          });
+          EOF
+
+          cat <<'EOF' > patch-package.cjs
+          const fs = require('fs');
+          const path = require('path');
+
+          const pkgPath = path.resolve(process.cwd(), 'package.json');
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+
+          const appVersion = (process.env.APP_VERSION || '').trim();
+          if (appVersion) {
+            pkg.version = appVersion;
+          } else if (!pkg.version || pkg.version === '0.0.0') {
+            pkg.version = '1.0.0';
+          }
+
+          pkg.main = 'electron/main.cjs';
+
+          if (!pkg.description || !String(pkg.description).trim()) {
+            pkg.description = 'VoiceMark objective marking caller for teachers';
+          }
+          if (!pkg.author || !String(pkg.author).trim()) {
+            pkg.author = 'VoiceMark';
+          }
+
+          pkg.build = {
+            appId: 'com.voicemark.desktop',
+            productName: 'VoiceMark',
+            directories: {
+              output: 'release',
+            },
+            files: ['dist/**/*', 'electron/**/*', 'package.json'],
+            publish: [
+              {
+                provider: 'github',
+                releaseType: 'release',
+              },
+            ],
+            win: {
+              target: [
+                {
+                  target: 'nsis',
+                  arch: ['x64'],
+                },
+                {
+                  target: 'portable',
+                  arch: ['x64'],
+                },
+              ],
+            },
+            nsis: {
+              oneClick: false,
+              allowToChangeInstallationDirectory: true,
+              artifactName: '${productName}-Setup-${version}.${ext}',
+            },
+            portable: {
+              artifactName: '${productName}-Portable-${version}.${ext}',
+            },
+          };
+
+          fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
+          EOF
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            RAW_VERSION="$INPUT_VERSION"
+          else
+            RAW_VERSION="$REF_NAME"
+          fi
+          export APP_VERSION="${RAW_VERSION#v}"
+          node patch-package.cjs
+
+      - name: Build web app
+        shell: bash
+        run: npm run build
+
+      - name: Build and publish Windows installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --publish always
